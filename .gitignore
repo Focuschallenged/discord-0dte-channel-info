@@ -1,0 +1,4 @@
+__pycache__/
+conf/
+webull_data_sdk.log
+*.log

@@ -76,6 +76,21 @@ def session_close_et(d: date) -> datetime:
     return datetime(d.year, d.month, d.day, 16, 0, tzinfo=ET)
 
 
+def sessions_in_range(start: date, end: date):
+    """Trading sessions (as dates) from start through end, inclusive."""
+    if _cal is not None:
+        try:
+            return [ts.date() for ts in _cal.sessions_in_range(str(start), str(end))]
+        except Exception:  # noqa: BLE001 - range outside the calendar's bounds
+            pass
+    out, d = [], start
+    while d <= end:
+        if d.weekday() < 5:
+            out.append(d)
+        d += timedelta(days=1)
+    return out
+
+
 def horizon_date(today: date) -> date:
     override = os.environ.get("GEX_HORIZON")
     if override:
@@ -236,7 +251,7 @@ def render(symbol, spot, lv, slot, now_et, top_n=5):
                   f"{GY}{lv['nearest']:%m/%d} expiry: net {fm(lv['near_total'])}"
                   + (f" · call {fk(lv['near_cw'], p)}" if lv["near_cw"] else "")
                   + (f" · put {fk(lv['near_pw'], p)}" if lv["near_pw"] else "") + f"{R}",
-                  f"{GY}{lv['n_expiries']} expiries through {lv['horizon']:%m/%d} · Cboe delayed · OI = prior close{R}",
+                  f"{GY}{lv['n_expiries']} expiries through {lv['horizon']:%m/%d} · {lv.get('source', 'Cboe delayed')} · OI = prior close{R}",
                   f"{GY}Analysis only. Not advice. Do not copy trades.{R}"]
         msg = "```ansi\n" + "\n".join(lines) + "\n```"
         if len(msg) <= MAX_CHARS or top_n <= 2:
@@ -251,14 +266,38 @@ def post(webhook, content):
     print(f"Sent ({resp.status_code}, {len(content)} chars)")
 
 
+def pick_source(args):
+    if args.fixture:
+        return "cboe"
+    if args.source != "auto":
+        return args.source
+    return "webull" if os.environ.get("WEBULL_APP_KEY") else "cboe"
+
+
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--slot", choices=list(SLOTS), required=True)
+    ap.add_argument("--slot", choices=list(SLOTS))
     ap.add_argument("--dry-run", action="store_true", help="print instead of posting")
     ap.add_argument("--force", action="store_true", help="ignore trading-day / close checks")
+    ap.add_argument("--source", choices=["auto", "webull", "cboe"], default="auto",
+                    help="option-chain source (auto = Webull when WEBULL_APP_KEY is set, else Cboe)")
     ap.add_argument("--fixture", help="directory of {SYMBOL}.json Cboe-format files (offline test)")
     ap.add_argument("--now", help="override clock, e.g. 2026-12-03T13:30 (ET)")
+    ap.add_argument("--init-token", action="store_true",
+                    help="Webull only: create/verify the 2FA token (approve it in the Webull app), then exit")
     args = ap.parse_args()
+
+    if args.init_token:
+        import webull_source as wb
+        try:
+            wb.make_client(token_wait=int(os.environ.get("WEBULL_TOKEN_WAIT", "300")))
+        except Exception as exc:  # noqa: BLE001
+            print(f"Webull token init FAILED: {exc}", file=sys.stderr)
+            sys.exit(1)
+        print("Webull token is verified and saved.")
+        return
+    if not args.slot:
+        ap.error("--slot is required")
 
     now_et = datetime.fromisoformat(args.now).replace(tzinfo=ET) if args.now else datetime.now(ET)
     today = now_et.date()
@@ -268,7 +307,7 @@ def main():
             return
         close_et = session_close_et(today)
         if args.slot != "close" and now_et >= close_et:
-            print(f"Slot '{args.slot}' fires after today's close ({close_et:%H:%M} ET, early close) — skipping.")
+            print(f"Slot '{args.slot}' fires after today's close ({close_et:%H:%M} ET) — skipping.")
             return
 
     webhook = os.environ.get("DISCORD_WEBHOOK_URL")
@@ -276,11 +315,33 @@ def main():
         print("ERROR: DISCORD_WEBHOOK_URL is not set.", file=sys.stderr)
         sys.exit(1)
 
-    messages = []
+    source = pick_source(args)
+    print(f"Data source: {source}")
+    exclude_today = args.slot == "close"
+    dc = None
+    if source == "webull":
+        import webull_source as wb
+        try:
+            dc = wb.make_client()
+        except Exception as exc:  # noqa: BLE001
+            print(f"ERROR: Webull client/token failed: {exc}\n"
+                  "If the token expired, run the workflow with init_token=true and approve it in the Webull app.",
+                  file=sys.stderr)
+            sys.exit(1)
+
+    messages, failures = [], []
     for sym in SYMBOLS:
-        spot, contracts = fetch_cboe(sym, args.fixture)
-        lv = compute(spot, contracts, today, exclude_today=(args.slot == "close"))
-        messages.append(render(sym, spot, lv, args.slot, now_et))
+        try:
+            if source == "webull":
+                spot, contracts = wb.get_chain(dc, sym, today, horizon_date(today), exclude_today, sessions_in_range)
+            else:
+                spot, contracts = fetch_cboe(sym, args.fixture)
+            lv = compute(spot, contracts, today, exclude_today=exclude_today)
+            lv["source"] = "Webull" if source == "webull" else "Cboe delayed"
+            messages.append(render(sym, spot, lv, args.slot, now_et))
+        except Exception as exc:  # noqa: BLE001 - one bad symbol must not block the others
+            failures.append(f"{sym}: {exc}")
+            print(f"ERROR {sym}: {exc}", file=sys.stderr)
 
     for i, msg in enumerate(messages):
         if args.dry_run:
@@ -289,6 +350,10 @@ def main():
             post(webhook, msg)
             if i < len(messages) - 1:
                 time.sleep(1.5)
+
+    if failures:
+        print("Failed symbols: " + "; ".join(failures), file=sys.stderr)
+        sys.exit(1)
 
 
 if __name__ == "__main__":
