@@ -3,10 +3,10 @@
 Post SPY / QQQ dealer-gamma (GEX) levels to Discord three times per trading day.
 
 Slots (America/New_York wall-clock times, fired by cron-job.org -> workflow_dispatch):
-  open90   11:00 ET  (08:00 PT)  90 minutes after the open
-  midday   13:30 ET  (10:30 PT)
-  spx_late 15:30 ET  (12:30 PT)  SPX only, power hour
-  close    16:30 ET  (13:30 PT)  after the close
+  open90   11:00 ET  (08:00 PT)  90 minutes after the open   0DTE chain (SPX, SPY, QQQ)
+  midday   13:30 ET  (10:30 PT)  midday                      0DTE chain (SPX, SPY, QQQ)
+  spx_late 15:30 ET  (12:30 PT)  power hour                  0DTE chain, SPX only
+  close    16:30 ET  (13:30 PT)  after the close             year-end map (expiries through 12/31)
 
 Data: Cboe delayed-quote option chains (free, no key). Vendor gamma + open interest.
 GEX per strike = gamma * OI * 100 * spot^2 * 0.01 (dollars per 1% move), calls +, puts -
@@ -54,6 +54,8 @@ SLOTS = {
 }
 # Slots that post a subset of symbols (default is all of SYMBOLS).
 SLOT_SYMBOLS = {"spx_late": ["SPX"]}
+# Slots built from only today's (0DTE) expiry. The rest (close) show the year-end multi-expiry map.
+ZERO_DTE_SLOTS = {"open90", "midday", "spx_late"}
 STRIKE_BAND = 0.08       # keep strikes within +/-8% of spot
 LADDER_BAND = 0.035      # ladder shows nodes within +/-3.5% of spot
 LADDER_BAND_0DTE = 0.015  # tighter ladder for the same-day (0DTE) chain
@@ -345,7 +347,7 @@ def main():
     source = pick_source(args)
     print(f"Data source: {source}")
     exclude_today = args.slot == "close"
-    zero_dte = args.slot == "spx_late"   # SPX only, same-day expiry only
+    zero_dte = args.slot in ZERO_DTE_SLOTS   # same-day expiry only; "close" = year-end map
     dc = None
     if source == "webull":
         import webull_source as wb

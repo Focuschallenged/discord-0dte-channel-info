@@ -1,8 +1,8 @@
 name: GEX Discord Post
 
 # Triggered by cron-job.org (workflow_dispatch API), same as daily-channel-info.yml.
-# Slots: open90 = 8:00 PT / 11:00 ET, midday = 10:30 PT / 1:30 ET, spx_late = 12:30 PT / 3:30 ET (SPX 0DTE only),
-# close = 1:30 PT / 4:30 ET.
+# Slots (all three symbols unless noted): open90 = 8:00 PT / 11:00 ET (0DTE), midday = 10:30 PT / 1:30 ET (0DTE),
+# spx_late = 12:30 PT / 3:30 ET (SPX 0DTE only), close = 1:30 PT / 4:30 ET (year-end map).
 # Data: Webull OpenAPI (WEBULL_APP_KEY / WEBULL_APP_SECRET); falls back to Cboe delayed quotes if unset.
 on:
   workflow_dispatch:

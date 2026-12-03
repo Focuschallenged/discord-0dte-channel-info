@@ -3,15 +3,17 @@
 `gex_post.py` posts dealer-gamma (GEX) levels for SPX, SPY and QQQ to the same Discord webhook as the
 channel-info message (`DISCORD_WEBHOOK_URL`), three times per trading day:
 
-| Slot     | Pacific  | Eastern | Meaning               |
-|----------|----------|---------|-----------------------|
-| `open90` | 8:00 AM  | 11:00   | 90 minutes after open |
-| `midday` | 10:30 AM | 1:30 PM | midday                |
-| `spx_late` | 12:30 PM | 3:30 PM | SPX 0DTE chain only (power hour) |
-| `close`  | 1:30 PM  | 4:30 PM | after the close       |
+| Slot       | Pacific  | Eastern | Meaning                            | Built from                          |
+|------------|----------|---------|------------------------------------|-------------------------------------|
+| `open90`   | 8:00 AM  | 11:00   | 90 minutes after open              | **0DTE** chain: SPX, SPY, QQQ       |
+| `midday`   | 10:30 AM | 1:30 PM | midday                             | **0DTE** chain: SPX, SPY, QQQ       |
+| `spx_late` | 12:30 PM | 3:30 PM | power hour                         | **0DTE** chain: SPX only            |
+| `close`    | 1:30 PM  | 4:30 PM | after the close                    | **year-end** map (expiries to 12/31)|
 
-Each run sends three messages (SPX, SPY, QQQ), except `spx_late`, which sends one SPX message built from
-only the same-day (0DTE) expiry with every strike within +/-3% of spot and a tighter ladder. Each message is an ANSI code block under 2,000 characters:
+Each run sends three messages (SPX, SPY, QQQ), except `spx_late`, which sends one (SPX). The 0DTE slots use
+only the same-day expiry, with every strike within +/-3% of spot and a tight ladder (+/-1.5%) with call wall /
+put wall / king node, net above and below spot, and the flip. The `close` slot shows the year-end map: expiries
+from tomorrow through 12/31. Each message is an ANSI code block under 2,000 characters:
 a net-GEX ladder around spot, call wall / put wall / king node, cumulative flip, net GEX with and
 without the nearest expiry, and the nearest expiry's own nodes. Expiries run from today through
 12/31 (set `GEX_HORIZON=YYYY-MM-DD` to change it).
