@@ -1,6 +1,6 @@
-# GEX posts (SPY / QQQ)
+# GEX posts (SPX / SPY / QQQ)
 
-`gex_post.py` posts dealer-gamma (GEX) levels for SPY and QQQ to the same Discord webhook as the
+`gex_post.py` posts dealer-gamma (GEX) levels for SPX, SPY and QQQ to the same Discord webhook as the
 channel-info message (`DISCORD_WEBHOOK_URL`), three times per trading day:
 
 | Slot     | Pacific  | Eastern | Meaning               |
@@ -9,13 +9,14 @@ channel-info message (`DISCORD_WEBHOOK_URL`), three times per trading day:
 | `midday` | 10:30 AM | 1:30 PM | midday                |
 | `close`  | 1:30 PM  | 4:30 PM | after the close       |
 
-Each run sends two messages (SPY, QQQ), each an ANSI code block under 2,000 characters:
+Each run sends three messages (SPX, SPY, QQQ), each an ANSI code block under 2,000 characters:
 a net-GEX ladder around spot, call wall / put wall / king node, cumulative flip, net GEX with and
 without the nearest expiry, and the nearest expiry's own nodes. Expiries run from today through
 12/31 (set `GEX_HORIZON=YYYY-MM-DD` to change it).
 
 Data is the free Cboe delayed-quote chain (vendor gamma + open interest; open interest is the prior
-close). Dealer sign is assumed (long calls, short puts). Analysis only, not advice.
+close). SPX comes from the `_SPX` feed (roots `SPX` and `SPXW`, so the daily 0DTE expiry is included);
+strikes are shown without `$` and amounts above $1B show as `B`. Dealer sign is assumed (long calls, short puts). Analysis only, not advice.
 
 Non-trading days are skipped. On early-close days (e.g. 12/24) the `midday` slot is skipped if it
 would fire after the close.

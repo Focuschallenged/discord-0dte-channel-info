@@ -37,7 +37,14 @@ except Exception:  # pragma: no cover - fallback when the library is unavailable
     _cal = None
 
 ET = ZoneInfo("America/New_York")
-SYMBOLS = ["SPY", "QQQ"]
+SYMBOLS = ["SPX", "SPY", "QQQ"]
+# Cboe feed key, option roots to keep, and strike prefix. SPX (index) lives under "_SPX" and lists
+# both the monthly "SPX" root and the daily/weekly "SPXW" root; cash-settled, so no "$" on strikes.
+CONFIG = {
+    "SPX": {"key": "_SPX", "roots": {"SPX", "SPXW"}, "prefix": ""},
+    "SPY": {"key": "SPY", "roots": {"SPY"}, "prefix": "$"},
+    "QQQ": {"key": "QQQ", "roots": {"QQQ"}, "prefix": "$"},
+}
 SLOTS = {
     "open90": "11:00 ET / 8:00 PT — 90 min after open",
     "midday": "1:30 ET / 10:30 PT — midday",
@@ -91,7 +98,7 @@ def fetch_cboe(symbol, fixture_dir=None):
         with open(os.path.join(fixture_dir, f"{symbol}.json")) as fh:
             payload = json.load(fh)
     else:
-        url = f"https://cdn.cboe.com/api/global/delayed_quotes/options/{symbol}.json"
+        url = f"https://cdn.cboe.com/api/global/delayed_quotes/options/{CONFIG[symbol]['key']}.json"
         last_err = None
         for attempt in range(3):
             try:
@@ -109,7 +116,7 @@ def fetch_cboe(symbol, fixture_dir=None):
     out = []
     for o in data["options"]:
         m = OCC.match(o.get("option", ""))
-        if not m or m.group("root") != symbol:
+        if not m or m.group("root") not in CONFIG[symbol]["roots"]:
             continue
         ymd = m.group("ymd")
         out.append({
@@ -187,8 +194,8 @@ def compute(spot, contracts, today, exclude_today=False):
 
 
 # -------------------------------------------------------------------- render
-def fk(k):
-    return f"${k:.0f}" if abs(k - round(k)) < 1e-9 else f"${k:g}"
+def fk(k, prefix="$"):
+    return f"{prefix}{k:.0f}" if abs(k - round(k)) < 1e-9 else f"{prefix}{k:g}"
 
 
 def fm(v, unit="M"):
@@ -197,6 +204,7 @@ def fm(v, unit="M"):
 
 def render(symbol, spot, lv, slot, now_et, top_n=5):
     net = lv["net"]
+    p = CONFIG[symbol]["prefix"]
     maxabs = max(abs(v) for v in net.values())
     near = [k for k in net if abs(k / spot - 1) <= LADDER_BAND and abs(net[k]) >= 0.03 * maxabs]
     while True:
@@ -217,17 +225,17 @@ def render(symbol, spot, lv, slot, now_et, top_n=5):
             if k == lv["king"]: tag.append("KING")
             col = GR if net[k] > 0 else RD
             bold = B if tag else ""
-            text = f"{fk(k):>6} {net[k] / 1e6:+6.0f}" + (f"  {' / '.join(tag)}" if tag else "")
+            text = f"{fk(k, p):>6} {net[k] / 1e6:+7,.0f}" + (f"  {' / '.join(tag)}" if tag else "")
             lines.append(f"{bold}{col}{text}{R}")
         if not placed:
             lines.append(f"{B}{YL}──── SPOT {spot:.2f} ────{R}")
         lines += ["",
                   f"{GY}Above spot {fm(lv['above'])} / below {fm(lv['below'])}{R}",
                   f"{B}{YL}Net {fm(lv['total'])} · ex-nearest ({lv['nearest']:%m/%d}) {fm(lv['ex_nearest'])}{R}"
-                  + (f"{GY} · flip {fk(lv['flip'])}{R}" if lv["flip"] else f"{GY} · no flip{R}"),
+                  + (f"{GY} · flip {fk(lv['flip'], p)}{R}" if lv["flip"] else f"{GY} · no flip{R}"),
                   f"{GY}{lv['nearest']:%m/%d} expiry: net {fm(lv['near_total'])}"
-                  + (f" · call {fk(lv['near_cw'])}" if lv["near_cw"] else "")
-                  + (f" · put {fk(lv['near_pw'])}" if lv["near_pw"] else "") + f"{R}",
+                  + (f" · call {fk(lv['near_cw'], p)}" if lv["near_cw"] else "")
+                  + (f" · put {fk(lv['near_pw'], p)}" if lv["near_pw"] else "") + f"{R}",
                   f"{GY}{lv['n_expiries']} expiries through {lv['horizon']:%m/%d} · Cboe delayed · OI = prior close{R}",
                   f"{GY}Analysis only. Not advice. Do not copy trades.{R}"]
         msg = "```ansi\n" + "\n".join(lines) + "\n```"
