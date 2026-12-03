@@ -310,7 +310,7 @@ def main():
             print(f"Slot '{args.slot}' fires after today's close ({close_et:%H:%M} ET) — skipping.")
             return
 
-    webhook = os.environ.get("DISCORD_WEBHOOK_URL")
+    webhook = (os.environ.get("DISCORD_WEBHOOK_URL") or "").strip()
     if not args.dry_run and not webhook:
         print("ERROR: DISCORD_WEBHOOK_URL is not set.", file=sys.stderr)
         sys.exit(1)
