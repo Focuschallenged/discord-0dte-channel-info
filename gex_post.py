@@ -210,6 +210,9 @@ def compute(spot, contracts, today, exclude_today=False, only_expiry=None):
     near_pw = min(n_puts, key=lambda k: n_near[k]) if n_puts else None
     return {
         "net": dict(net), "call_wall": call_wall, "put_wall": put_wall, "king": king, "flip": flip,
+        # gross gamma at the walls: the walls are picked by call/put gamma alone, while the ladder shows net
+        "call_wall_g": callg[call_wall] if call_wall is not None else 0.0,
+        "put_wall_g": putg[put_wall] if put_wall is not None else 0.0,
         "total": sum(net.values()), "ex_nearest": ex_nearest,
         "above": sum(v for k, v in net.items() if k >= spot),
         "below": sum(v for k, v in net.items() if k < spot),
@@ -252,8 +255,10 @@ def render(symbol, spot, lv, slot, now_et, top_n=5):
                 lines.append(f"{B}{YL}──── SPOT {spot:.2f} ────{R}")
                 placed = True
             tag = []
-            if k == lv["call_wall"]: tag.append("CALL WALL")
-            if k == lv["put_wall"]: tag.append("PUT WALL")
+            # The wall is the biggest single-side gamma, not the biggest net, so show that gross figure:
+            # a wall can sit on a net-negative strike and the bare label would read as a contradiction.
+            if k == lv["call_wall"]: tag.append(f"CALL WALL (calls {lv['call_wall_g'] / 1e6:+,.0f})")
+            if k == lv["put_wall"]: tag.append(f"PUT WALL (puts {-lv['put_wall_g'] / 1e6:+,.0f})")
             if k == lv["king"]: tag.append("KING")
             col = GR if net[k] > 0 else RD
             bold = B if tag else ""
@@ -266,7 +271,7 @@ def render(symbol, spot, lv, slot, now_et, top_n=5):
                       f"{GY}Above spot {fm(lv['above'])} / below {fm(lv['below'])}{R}",
                       f"{B}{YL}Net {fm(lv['total'])}{R}"
                       + (f"{GY} · flip {fk(lv['flip'], p)}{R}" if lv["flip"] else f"{GY} · no flip{R}"),
-                      f"{GY}{lv['nearest']:%m/%d} expiry only · {lv.get('source', 'Cboe delayed')} · OI = prior close{R}",
+                      f"{GY}{lv['nearest']:%m/%d} expiry only · {lv.get('source', 'Cboe delayed')} · prior-close OI, calls +/puts -, not live flow{R}",
                       f"{GY}Analysis only. Not advice. Do not copy trades.{R}"]
             msg = "```ansi\n" + "\n".join(lines) + "\n```"
             if len(msg) <= MAX_CHARS or top_n <= 2:
@@ -280,7 +285,7 @@ def render(symbol, spot, lv, slot, now_et, top_n=5):
                   f"{GY}{lv['nearest']:%m/%d} expiry: net {fm(lv['near_total'])}"
                   + (f" · call {fk(lv['near_cw'], p)}" if lv["near_cw"] else "")
                   + (f" · put {fk(lv['near_pw'], p)}" if lv["near_pw"] else "") + f"{R}",
-                  f"{GY}{lv['n_expiries']} expiries through {lv['horizon']:%m/%d} · {lv.get('source', 'Cboe delayed')} · OI = prior close{R}",
+                  f"{GY}{lv['n_expiries']} expiries through {lv['horizon']:%m/%d} · {lv.get('source', 'Cboe delayed')} · prior-close OI, calls +/puts -, not live flow{R}",
                   f"{GY}Analysis only. Not advice. Do not copy trades.{R}"]
         msg = "```ansi\n" + "\n".join(lines) + "\n```"
         if len(msg) <= MAX_CHARS or top_n <= 2:

@@ -25,6 +25,13 @@ close). If `WEBULL_APP_KEY` is not set the script falls back to the free Cboe de
 Webull has no index quote; strikes are shown without `$` and amounts above $1B show as `B`.
 Dealer sign is assumed (long calls, short puts). Analysis only, not advice.
 
+**How to read the ladder:** each strike's number is net GEX (call gamma minus put gamma) from the prior
+close's open interest. It is not live flow: Webull's `open_interest` does not update intraday, so tools that
+net against intraday volume or trade side (e.g. positioning heatmaps) can show different signs, notably
+on SPY near spot. CALL WALL / PUT WALL are the strikes with the largest call / put gamma above / below
+spot, so a wall can sit on a net-negative strike; the tag shows that gross gamma, e.g. `CALL WALL (calls +665)`.
+KING is the largest net node by absolute value.
+
 Expiries: the nearest two sessions, every Friday, and each month's last session through 12/31. The
 nearest expiry and the year-end expiry use every strike (year-end out to +/-8% of spot, which keeps the
 715 QQQ / 775 SPY call nodes in view); the other expiries use coarse strikes (SPX every 25, SPY/QQQ
