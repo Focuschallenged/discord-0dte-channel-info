@@ -37,7 +37,9 @@ def make_client(token_wait=None):
     from webull.core.client import ApiClient
     from webull.data.data_client import DataClient
 
-    key, secret = os.environ.get("WEBULL_APP_KEY"), os.environ.get("WEBULL_APP_SECRET")
+    # Strip whitespace: secrets pasted into GitHub often carry a trailing newline, which breaks HTTP headers.
+    key = (os.environ.get("WEBULL_APP_KEY") or "").strip()
+    secret = (os.environ.get("WEBULL_APP_SECRET") or "").strip()
     if not key or not secret:
         raise WebullError("WEBULL_APP_KEY / WEBULL_APP_SECRET are not set")
     wait = int(token_wait if token_wait is not None else os.environ.get("WEBULL_TOKEN_WAIT", "20"))
