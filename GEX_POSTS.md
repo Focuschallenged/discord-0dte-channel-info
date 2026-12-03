@@ -7,10 +7,11 @@ channel-info message (`DISCORD_WEBHOOK_URL`), three times per trading day:
 |----------|----------|---------|-----------------------|
 | `open90` | 8:00 AM  | 11:00   | 90 minutes after open |
 | `midday` | 10:30 AM | 1:30 PM | midday                |
-| `spx_late` | 12:30 PM | 3:30 PM | SPX only (power hour) |
+| `spx_late` | 12:30 PM | 3:30 PM | SPX 0DTE chain only (power hour) |
 | `close`  | 1:30 PM  | 4:30 PM | after the close       |
 
-Each run sends three messages (SPX, SPY, QQQ), each an ANSI code block under 2,000 characters:
+Each run sends three messages (SPX, SPY, QQQ), except `spx_late`, which sends one SPX message built from
+only the same-day (0DTE) expiry with every strike within +/-3% of spot and a tighter ladder. Each message is an ANSI code block under 2,000 characters:
 a net-GEX ladder around spot, call wall / put wall / king node, cumulative flip, net GEX with and
 without the nearest expiry, and the nearest expiry's own nodes. Expiries run from today through
 12/31 (set `GEX_HORIZON=YYYY-MM-DD` to change it).
