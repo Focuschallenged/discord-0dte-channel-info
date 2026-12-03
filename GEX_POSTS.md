@@ -7,6 +7,7 @@ channel-info message (`DISCORD_WEBHOOK_URL`), three times per trading day:
 |----------|----------|---------|-----------------------|
 | `open90` | 8:00 AM  | 11:00   | 90 minutes after open |
 | `midday` | 10:30 AM | 1:30 PM | midday                |
+| `spx_late` | 12:30 PM | 3:30 PM | SPX only (power hour) |
 | `close`  | 1:30 PM  | 4:30 PM | after the close       |
 
 Each run sends three messages (SPX, SPY, QQQ), each an ANSI code block under 2,000 characters:
@@ -44,29 +45,39 @@ would fire after the close.
 
 ## Scheduling (cron-job.org)
 
-Create three jobs, timezone **America/Los_Angeles** (so daylight saving is handled), Mon-Fri:
+Create four jobs (the easiest way is to duplicate an existing job and change the title, time and body).
+All use timezone **America/Los_Angeles** (so daylight saving is handled), Monday to Friday:
 
-| Job             | Time (PT) | `slot` input |
-|-----------------|-----------|--------------|
-| GEX open90      | 08:00     | `open90`     |
-| GEX midday      | 10:30     | `midday`     |
-| GEX close       | 13:30     | `close`      |
+| Job             | Time (PT) | `slot` in the body |
+|-----------------|-----------|--------------------|
+| GEX open90      | 08:00     | `open90`           |
+| GEX midday      | 10:30     | `midday`           |
+| GEX spx late    | 12:30     | `spx_late`         |
+| GEX close       | 13:30     | `close`            |
 
-Each job: `POST https://api.github.com/repos/Focuschallenged/discord-0dte-channel-info/actions/workflows/gex-post.yml/dispatches`
+Per job, in cron-job.org (Create cronjob):
+1. **Title:** as in the table. **URL:**
+   `https://api.github.com/repos/Focuschallenged/discord-0dte-channel-info/actions/workflows/gex-post.yml/dispatches`
+2. **Execution schedule:** User-defined. Timezone `America/Los_Angeles`; Days of week Mon-Fri; Hours and Minutes
+   from the table (e.g. hour 8, minute 0). Leave days of month and months on "every".
+3. **Advanced:** Request method **POST**. Headers (the token needs Actions: write on this repo):
+   ```
+   Accept: application/vnd.github+json
+   Authorization: Bearer <GitHub token>
+   X-GitHub-Api-Version: 2022-11-28
+   Content-Type: application/json
+   ```
+   Request body (change `slot` per job):
+   ```json
+   {"ref": "main", "inputs": {"slot": "open90"}}
+   ```
+4. Save. GitHub answers a successful dispatch with an empty 204; cron-job.org counts any 2xx as success.
+5. Use "Test run" once per job; to avoid posting during the test add `"dry_run": "true"` inside `inputs`
+   (then remove it and save). Check the Actions tab: each slot takes 2-3 minutes.
 
-Headers:
-```
-Accept: application/vnd.github+json
-Authorization: Bearer <GitHub token with Actions: write on this repo>
-X-GitHub-Api-Version: 2022-11-28
-Content-Type: application/json
-```
-Body (change `slot` per job):
-```json
-{"ref": "main", "inputs": {"slot": "open90"}}
-```
-Use `"dry_run": "true"` in `inputs` to test without posting. The workflow file must be on `main`
-(or dispatch with `ref` set to the branch that has it).
+The workflow file must be on `main` (or dispatch with `ref` set to the branch that has it).
+Early-close days (e.g. 12/24): `midday` and `spx_late` skip themselves if they would fire after the close;
+`close` still posts.
 
 ## Local test (no network)
 

@@ -3,9 +3,10 @@
 Post SPY / QQQ dealer-gamma (GEX) levels to Discord three times per trading day.
 
 Slots (America/New_York wall-clock times, fired by cron-job.org -> workflow_dispatch):
-  open90  11:00 ET  (08:00 PT)  90 minutes after the open
-  midday  13:30 ET  (10:30 PT)
-  close   16:30 ET  (13:30 PT)  after the close
+  open90   11:00 ET  (08:00 PT)  90 minutes after the open
+  midday   13:30 ET  (10:30 PT)
+  spx_late 15:30 ET  (12:30 PT)  SPX only, power hour
+  close    16:30 ET  (13:30 PT)  after the close
 
 Data: Cboe delayed-quote option chains (free, no key). Vendor gamma + open interest.
 GEX per strike = gamma * OI * 100 * spot^2 * 0.01 (dollars per 1% move), calls +, puts -
@@ -49,7 +50,10 @@ SLOTS = {
     "open90": "11:00 ET / 8:00 PT — 90 min after open",
     "midday": "1:30 ET / 10:30 PT — midday",
     "close": "4:30 ET / 1:30 PT — after close",
+    "spx_late": "3:30 ET / 12:30 PT — SPX power hour",
 }
+# Slots that post a subset of symbols (default is all of SYMBOLS).
+SLOT_SYMBOLS = {"spx_late": ["SPX"]}
 STRIKE_BAND = 0.08       # keep strikes within +/-8% of spot
 LADDER_BAND = 0.035      # ladder shows nodes within +/-3.5% of spot
 RATE = 0.045             # only used for the Black-Scholes fallback
@@ -330,7 +334,7 @@ def main():
             sys.exit(1)
 
     messages, failures = [], []
-    for sym in SYMBOLS:
+    for sym in SLOT_SYMBOLS.get(args.slot, SYMBOLS):
         try:
             if source == "webull":
                 spot, contracts = wb.get_chain(dc, sym, today, horizon_date(today), exclude_today, sessions_in_range)
