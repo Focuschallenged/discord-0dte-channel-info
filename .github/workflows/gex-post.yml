@@ -2,6 +2,7 @@ name: GEX Discord Post
 
 # Triggered by cron-job.org (workflow_dispatch API), same as daily-channel-info.yml.
 # Slots: open90 = 8:00 PT / 11:00 ET, midday = 10:30 PT / 1:30 ET, close = 1:30 PT / 4:30 ET.
+# Data: Webull OpenAPI (WEBULL_APP_KEY / WEBULL_APP_SECRET); falls back to Cboe delayed quotes if unset.
 on:
   workflow_dispatch:
     inputs:
@@ -19,15 +20,20 @@ on:
         required: false
         default: false
         type: boolean
+      init_token:
+        description: "One-time: create/verify the Webull 2FA token (approve it in the Webull app within 5 min). Posts nothing."
+        required: false
+        default: false
+        type: boolean
 
 concurrency:
-  group: gex-post-${{ inputs.slot }}
+  group: gex-post-${{ inputs.init_token && 'init' || inputs.slot }}
   cancel-in-progress: false
 
 jobs:
   post-gex:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
 
     steps:
       - name: Checkout
@@ -41,9 +47,33 @@ jobs:
       - name: Install dependencies
         run: pip install -r requirements.txt
 
+      # The Webull 2FA token lives in conf/token.txt. Keep it between runs with the Actions cache
+      # (a new entry is saved after every run; the newest one is restored).
+      - name: Restore Webull token
+        uses: actions/cache/restore@v4
+        with:
+          path: conf
+          key: webull-token-${{ github.run_id }}
+          restore-keys: |
+            webull-token-
+
+      - name: Create / verify Webull token (init_token)
+        if: ${{ inputs.init_token }}
+        env:
+          WEBULL_APP_KEY: ${{ secrets.WEBULL_APP_KEY }}
+          WEBULL_APP_SECRET: ${{ secrets.WEBULL_APP_SECRET }}
+          WEBULL_TOKEN_DIR: conf
+          WEBULL_TOKEN_WAIT: "300"
+        run: python gex_post.py --init-token
+
       - name: Post GEX levels
+        if: ${{ !inputs.init_token }}
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          WEBULL_APP_KEY: ${{ secrets.WEBULL_APP_KEY }}
+          WEBULL_APP_SECRET: ${{ secrets.WEBULL_APP_SECRET }}
+          WEBULL_TOKEN_DIR: conf
+          WEBULL_TOKEN_WAIT: "20"
           SLOT: ${{ inputs.slot }}
           DRY_RUN: ${{ inputs.dry_run }}
         run: |
@@ -52,3 +82,10 @@ jobs:
           else
             python gex_post.py --slot "$SLOT"
           fi
+
+      - name: Save Webull token
+        if: ${{ always() && hashFiles('conf/token.txt') != '' }}
+        uses: actions/cache/save@v4
+        with:
+          path: conf
+          key: webull-token-${{ github.run_id }}-${{ github.run_attempt }}

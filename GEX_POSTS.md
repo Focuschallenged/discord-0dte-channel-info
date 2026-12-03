@@ -14,9 +14,30 @@ a net-GEX ladder around spot, call wall / put wall / king node, cumulative flip,
 without the nearest expiry, and the nearest expiry's own nodes. Expiries run from today through
 12/31 (set `GEX_HORIZON=YYYY-MM-DD` to change it).
 
-Data is the free Cboe delayed-quote chain (vendor gamma + open interest; open interest is the prior
-close). SPX comes from the `_SPX` feed (roots `SPX` and `SPXW`, so the daily 0DTE expiry is included);
-strikes are shown without `$` and amounts above $1B show as `B`. Dealer sign is assumed (long calls, short puts). Analysis only, not advice.
+Data comes from the **Webull OpenAPI** (vendor gamma, IV and open interest; open interest is the prior
+close). If `WEBULL_APP_KEY` is not set the script falls back to the free Cboe delayed-quote feed
+(`--source cboe`), which currently returns 403 to GitHub's runners. SPX uses both roots (`SPX` and
+`SPXW`, so the daily 0DTE expiry is included) and its spot is derived from put-call parity because
+Webull has no index quote; strikes are shown without `$` and amounts above $1B show as `B`.
+Dealer sign is assumed (long calls, short puts). Analysis only, not advice.
+
+Expiries: the nearest two sessions, every Friday, and each month's last session through 12/31. The
+nearest expiry and the year-end expiry use every strike (year-end out to +/-8% of spot, which keeps the
+715 QQQ / 775 SPY call nodes in view); the other expiries use coarse strikes (SPX every 25, SPY/QQQ
+every 5, within +/-5.5%). One slot is roughly 90 API calls.
+
+## Webull setup (one time)
+
+1. In Webull, create an OpenAPI application and copy its **app key** and **app secret**.
+2. In this repo: Settings > Secrets and variables > Actions > add `WEBULL_APP_KEY` and
+   `WEBULL_APP_SECRET` (`DISCORD_WEBHOOK_URL` already exists).
+3. Run the **GEX Discord Post** workflow once with **`init_token` checked**. Approve the login request in
+   the Webull app within 5 minutes. The verified token is stored in the Actions cache and reused by every
+   later run (a fresh copy is saved after each run).
+4. Run it again with `dry_run` checked for each slot and check the log.
+5. If runs start failing with a token error (token expired or the cache was evicted), repeat step 3.
+
+The token is stored in the repo's Actions cache, which anyone with write access to the repo can read.
 
 Non-trading days are skipped. On early-close days (e.g. 12/24) the `midday` slot is skipped if it
 would fire after the close.
