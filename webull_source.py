@@ -32,6 +32,10 @@ class WebullError(RuntimeError):
     pass
 
 
+class WebullPermissionError(WebullError):
+    """Market-data subscription missing for this OpenAPI app (MARKET_DATA_NOT_SUBSCRIBED)."""
+
+
 def make_client(token_wait=None):
     """Create a Webull DataClient. token_wait = seconds to wait for 2FA approval in the app."""
     from webull.core.client import ApiClient
@@ -74,7 +78,11 @@ def _call(fn, *args, **kwargs):
                 return res.json()
             last = f"HTTP {res.status_code}: {str(getattr(res, 'text', ''))[:200]}"
         except Exception as exc:  # noqa: BLE001
-            last = repr(exc)
+            code = getattr(exc, "error_code", None)
+            msg = getattr(exc, "error_msg", None) or str(exc)
+            if code == "MARKET_DATA_NOT_SUBSCRIBED":   # retrying cannot help
+                raise WebullPermissionError(f"{code}: {msg}") from exc
+            last = f"{code}: {msg}" if code else repr(exc)
         time.sleep(1.5 * (attempt + 1))
     raise WebullError(f"Webull call failed: {last}")
 
@@ -177,16 +185,50 @@ def _parity_spot(dc, cfg, near_exp, guess):
     return statistics.median(est)
 
 
+def _chain_spot(dc, cfg, exps):
+    """Spot with no stock-quote subscription: put-call parity on a coarse strike sample, then refined."""
+    last_err = None
+    for e in exps[:4]:
+        try:
+            contracts = _list_contracts(dc, cfg, e, None, None)
+            strikes = sorted({k for k, _ in contracts.values()})
+            if len(strikes) < 6:
+                continue
+            pick = {strikes[int(i * (len(strikes) - 1) / 9)] for i in range(10)}
+            snaps = _snapshots(dc, [s for s, (k, _) in contracts.items() if k in pick])
+            mids = {}
+            for sym, (k, cp) in contracts.items():
+                sn = snaps.get(sym)
+                if sn and _f(sn.get("bid")) > 0 and _f(sn.get("ask")) > 0:
+                    mids.setdefault(k, {})[cp] = (_f(sn["bid"]) + _f(sn["ask"])) / 2
+            pairs = [(abs(v["C"] - v["P"]), k + v["C"] - v["P"]) for k, v in mids.items() if "C" in v and "P" in v]
+            if not pairs:
+                continue
+            rough = statistics.median(est for _, est in sorted(pairs)[:3])
+            return _parity_spot(dc, cfg, e, rough)
+        except WebullPermissionError:
+            raise
+        except WebullError as exc:
+            last_err = exc
+    raise last_err or WebullError("could not derive spot from the option chain")
+
+
 def get_chain(dc, symbol, today, horizon, exclude_today, sessions_fn):
     cfg = SOURCE_CFG[symbol]
     exps = candidate_expiries(today, horizon, exclude_today, sessions_fn)
     if not exps:
         raise WebullError("no expiries in range")
-    # spot
-    if cfg["category"]:
-        spot = _stock_price(dc, symbol, cfg["category"])
-    else:
-        guess = _stock_price(dc, cfg["guess_from"], "US_ETF") * cfg["guess_mult"]
+    # spot: stock quote when the app is subscribed to it, otherwise derived from the option chain
+    spot = None
+    try:
+        if cfg["category"]:
+            spot = _stock_price(dc, symbol, cfg["category"])
+        else:
+            guess = _stock_price(dc, cfg["guess_from"], "US_ETF") * cfg["guess_mult"]
+    except WebullPermissionError as exc:
+        print(f"{symbol}: no stock-quote permission ({exc}); deriving spot from the option chain")
+        spot = _chain_spot(dc, cfg, exps)
+    if spot is None:
         spot, last_err = None, None
         for e in exps[:4]:                       # first expiry with usable two-sided quotes
             try:
