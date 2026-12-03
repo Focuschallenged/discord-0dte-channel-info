@@ -24,6 +24,7 @@ SOURCE_CFG = {
 }
 NEAR_BAND = 0.035   # full strike resolution for the nearest expiry
 FAR_BAND = 0.055    # coarse strikes for later expiries
+ZDTE_BAND = 0.03    # same-day (0DTE) chain: every strike within +/-3% of spot
 YE_BAND = 0.08      # the last (year-end) expiry: full strikes out to +/-8% (e.g. the 715 QQQ / 775 SPY call nodes)
 PAUSE = 0.15        # seconds between API calls
 
@@ -213,9 +214,9 @@ def _chain_spot(dc, cfg, exps):
     raise last_err or WebullError("could not derive spot from the option chain")
 
 
-def get_chain(dc, symbol, today, horizon, exclude_today, sessions_fn):
+def get_chain(dc, symbol, today, horizon, exclude_today, sessions_fn, only_today=False):
     cfg = SOURCE_CFG[symbol]
-    exps = candidate_expiries(today, horizon, exclude_today, sessions_fn)
+    exps = [today] if only_today else candidate_expiries(today, horizon, exclude_today, sessions_fn)
     if not exps:
         raise WebullError("no expiries in range")
     # spot: stock quote when the app is subscribed to it, otherwise derived from the option chain
@@ -243,7 +244,7 @@ def get_chain(dc, symbol, today, horizon, exclude_today, sessions_fn):
     for exp in exps:
         is_last = exp == exps[-1]
         coarse = near_done and not is_last
-        band = YE_BAND if is_last else (FAR_BAND if near_done else NEAR_BAND)
+        band = ZDTE_BAND if only_today else (YE_BAND if is_last else (FAR_BAND if near_done else NEAR_BAND))
         found = _list_contracts(dc, cfg, exp, spot * (1 - band), spot * (1 + band))
         if coarse:
             step = cfg["far_step"]
@@ -259,5 +260,5 @@ def get_chain(dc, symbol, today, horizon, exclude_today, sessions_fn):
             out.append({"expiry": exp, "strike": k, "type": cp, "gamma": _f(sn.get("gamma")),
                         "oi": _f(sn.get("open_interest")), "iv": _f(sn.get("imp_vol"))})
     if not out:
-        raise WebullError(f"no option data returned for {symbol}")
+        raise WebullError(f"no {'0DTE ' if only_today else ''}option data returned for {symbol} (expiry {exps[0]})")
     return spot, out

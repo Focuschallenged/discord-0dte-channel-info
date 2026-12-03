@@ -3,9 +3,10 @@
 Post SPY / QQQ dealer-gamma (GEX) levels to Discord three times per trading day.
 
 Slots (America/New_York wall-clock times, fired by cron-job.org -> workflow_dispatch):
-  open90  11:00 ET  (08:00 PT)  90 minutes after the open
-  midday  13:30 ET  (10:30 PT)
-  close   16:30 ET  (13:30 PT)  after the close
+  open90   11:00 ET  (08:00 PT)  90 minutes after the open   0DTE chain (SPX, SPY, QQQ)
+  midday   13:30 ET  (10:30 PT)  midday                      0DTE chain (SPX, SPY, QQQ)
+  spx_late 15:30 ET  (12:30 PT)  power hour                  0DTE chain, SPX only
+  close    16:30 ET  (13:30 PT)  after the close             year-end map (expiries through 12/31)
 
 Data: Cboe delayed-quote option chains (free, no key). Vendor gamma + open interest.
 GEX per strike = gamma * OI * 100 * spot^2 * 0.01 (dollars per 1% move), calls +, puts -
@@ -49,9 +50,15 @@ SLOTS = {
     "open90": "11:00 ET / 8:00 PT — 90 min after open",
     "midday": "1:30 ET / 10:30 PT — midday",
     "close": "4:30 ET / 1:30 PT — after close",
+    "spx_late": "3:30 ET / 12:30 PT — power hour",
 }
+# Slots that post a subset of symbols (default is all of SYMBOLS).
+SLOT_SYMBOLS = {"spx_late": ["SPX"]}
+# Slots built from only today's (0DTE) expiry. The rest (close) show the year-end multi-expiry map.
+ZERO_DTE_SLOTS = {"open90", "midday", "spx_late"}
 STRIKE_BAND = 0.08       # keep strikes within +/-8% of spot
 LADDER_BAND = 0.035      # ladder shows nodes within +/-3.5% of spot
+LADDER_BAND_0DTE = 0.015  # tighter ladder for the same-day (0DTE) chain
 RATE = 0.045             # only used for the Black-Scholes fallback
 MAX_CHARS = 1900         # Discord cap is 2000 incl. fences
 
@@ -146,12 +153,16 @@ def fetch_cboe(symbol, fixture_dir=None):
 
 
 # ------------------------------------------------------------------- compute
-def compute(spot, contracts, today, exclude_today=False):
-    """Aggregate GEX by strike/expiry. Returns a dict of levels."""
+def compute(spot, contracts, today, exclude_today=False, only_expiry=None):
+    """Aggregate GEX by strike/expiry. Returns a dict of levels. only_expiry = a single (0DTE) expiry."""
     hz = horizon_date(today)
     first_ok = today + timedelta(days=1) if exclude_today else today
-    rows = [c for c in contracts
-            if first_ok <= c["expiry"] <= hz and abs(c["strike"] / spot - 1) <= STRIKE_BAND]
+    if only_expiry:
+        rows = [c for c in contracts
+                if c["expiry"] == only_expiry and abs(c["strike"] / spot - 1) <= STRIKE_BAND]
+    else:
+        rows = [c for c in contracts
+                if first_ok <= c["expiry"] <= hz and abs(c["strike"] / spot - 1) <= STRIKE_BAND]
     if not rows:
         raise RuntimeError("no contracts in range")
     f = 100 * spot ** 2 * 0.01
@@ -203,7 +214,7 @@ def compute(spot, contracts, today, exclude_today=False):
         "above": sum(v for k, v in net.items() if k >= spot),
         "below": sum(v for k, v in net.items() if k < spot),
         "nearest": nearest, "near_total": near_total, "near_cw": near_cw, "near_pw": near_pw,
-        "n_expiries": len(expiries), "horizon": hz, "contracts": len(rows),
+        "n_expiries": len(expiries), "horizon": hz, "contracts": len(rows), "zero_dte": bool(only_expiry),
         "call_oi_top": max(coi, key=coi.get) if coi else None,
     }
 
@@ -220,15 +231,21 @@ def fm(v, unit="M"):
 def render(symbol, spot, lv, slot, now_et, top_n=5):
     net = lv["net"]
     p = CONFIG[symbol]["prefix"]
+    zero_dte = lv.get("zero_dte", False)
+    band = LADDER_BAND_0DTE if zero_dte else LADDER_BAND
+    if zero_dte:
+        top_n = 6
     maxabs = max(abs(v) for v in net.values())
-    near = [k for k in net if abs(k / spot - 1) <= LADDER_BAND and abs(net[k]) >= 0.03 * maxabs]
+    near = [k for k in net if abs(k / spot - 1) <= band and abs(net[k]) >= 0.03 * maxabs]
     while True:
         pos = sorted([k for k in near if net[k] > 0], key=lambda k: -net[k])[:top_n]
         neg = sorted([k for k in near if net[k] < 0], key=lambda k: net[k])[:top_n]
         picks = set(pos) | set(neg) | {k for k in (lv["call_wall"], lv["put_wall"], lv["king"]) if k is not None}
         ks = sorted(picks, reverse=True)
-        lines = [f"{B}{CY}🌊 {symbol} GAMMA — {SLOTS[slot].split(' — ')[1]}{R}",
-                 f"{GY}{now_et:%a %b %d %H:%M} ET · spot {spot:.2f} · net GEX $M, dealer est.{R}", ""]
+        title = f"{symbol} 0DTE GAMMA" if zero_dte else f"{symbol} GAMMA"
+        sub = (f"{now_et:%a %b %d %H:%M} ET · spot {spot:.2f} · {lv['nearest']:%m/%d} expiry · net GEX $M, dealer est."
+               if zero_dte else f"{now_et:%a %b %d %H:%M} ET · spot {spot:.2f} · net GEX $M, dealer est.")
+        lines = [f"{B}{CY}🌊 {title} — {SLOTS[slot].split(' — ')[1]}{R}", f"{GY}{sub}{R}", ""]
         placed = False
         for k in ks:
             if not placed and k < spot:
@@ -244,6 +261,18 @@ def render(symbol, spot, lv, slot, now_et, top_n=5):
             lines.append(f"{bold}{col}{text}{R}")
         if not placed:
             lines.append(f"{B}{YL}──── SPOT {spot:.2f} ────{R}")
+        if zero_dte:
+            lines += ["",
+                      f"{GY}Above spot {fm(lv['above'])} / below {fm(lv['below'])}{R}",
+                      f"{B}{YL}Net {fm(lv['total'])}{R}"
+                      + (f"{GY} · flip {fk(lv['flip'], p)}{R}" if lv["flip"] else f"{GY} · no flip{R}"),
+                      f"{GY}{lv['nearest']:%m/%d} expiry only · {lv.get('source', 'Cboe delayed')} · OI = prior close{R}",
+                      f"{GY}Analysis only. Not advice. Do not copy trades.{R}"]
+            msg = "```ansi\n" + "\n".join(lines) + "\n```"
+            if len(msg) <= MAX_CHARS or top_n <= 2:
+                return msg
+            top_n -= 1
+            continue
         lines += ["",
                   f"{GY}Above spot {fm(lv['above'])} / below {fm(lv['below'])}{R}",
                   f"{B}{YL}Net {fm(lv['total'])} · ex-nearest ({lv['nearest']:%m/%d}) {fm(lv['ex_nearest'])}{R}"
@@ -318,6 +347,7 @@ def main():
     source = pick_source(args)
     print(f"Data source: {source}")
     exclude_today = args.slot == "close"
+    zero_dte = args.slot in ZERO_DTE_SLOTS   # same-day expiry only; "close" = year-end map
     dc = None
     if source == "webull":
         import webull_source as wb
@@ -330,13 +360,14 @@ def main():
             sys.exit(1)
 
     messages, failures = [], []
-    for sym in SYMBOLS:
+    for sym in SLOT_SYMBOLS.get(args.slot, SYMBOLS):
         try:
             if source == "webull":
-                spot, contracts = wb.get_chain(dc, sym, today, horizon_date(today), exclude_today, sessions_in_range)
+                spot, contracts = wb.get_chain(dc, sym, today, horizon_date(today), exclude_today, sessions_in_range,
+                                               only_today=zero_dte)
             else:
                 spot, contracts = fetch_cboe(sym, args.fixture)
-            lv = compute(spot, contracts, today, exclude_today=exclude_today)
+            lv = compute(spot, contracts, today, exclude_today=exclude_today, only_expiry=today if zero_dte else None)
             lv["source"] = "Webull" if source == "webull" else "Cboe delayed"
             messages.append(render(sym, spot, lv, args.slot, now_et))
         except Exception as exc:  # noqa: BLE001 - one bad symbol must not block the others

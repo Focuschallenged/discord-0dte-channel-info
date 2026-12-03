@@ -3,13 +3,17 @@
 `gex_post.py` posts dealer-gamma (GEX) levels for SPX, SPY and QQQ to the same Discord webhook as the
 channel-info message (`DISCORD_WEBHOOK_URL`), three times per trading day:
 
-| Slot     | Pacific  | Eastern | Meaning               |
-|----------|----------|---------|-----------------------|
-| `open90` | 8:00 AM  | 11:00   | 90 minutes after open |
-| `midday` | 10:30 AM | 1:30 PM | midday                |
-| `close`  | 1:30 PM  | 4:30 PM | after the close       |
+| Slot       | Pacific  | Eastern | Meaning                            | Built from                          |
+|------------|----------|---------|------------------------------------|-------------------------------------|
+| `open90`   | 8:00 AM  | 11:00   | 90 minutes after open              | **0DTE** chain: SPX, SPY, QQQ       |
+| `midday`   | 10:30 AM | 1:30 PM | midday                             | **0DTE** chain: SPX, SPY, QQQ       |
+| `spx_late` | 12:30 PM | 3:30 PM | power hour                         | **0DTE** chain: SPX only            |
+| `close`    | 1:30 PM  | 4:30 PM | after the close                    | **year-end** map (expiries to 12/31)|
 
-Each run sends three messages (SPX, SPY, QQQ), each an ANSI code block under 2,000 characters:
+Each run sends three messages (SPX, SPY, QQQ), except `spx_late`, which sends one (SPX). The 0DTE slots use
+only the same-day expiry, with every strike within +/-3% of spot and a tight ladder (+/-1.5%) with call wall /
+put wall / king node, net above and below spot, and the flip. The `close` slot shows the year-end map: expiries
+from tomorrow through 12/31. Each message is an ANSI code block under 2,000 characters:
 a net-GEX ladder around spot, call wall / put wall / king node, cumulative flip, net GEX with and
 without the nearest expiry, and the nearest expiry's own nodes. Expiries run from today through
 12/31 (set `GEX_HORIZON=YYYY-MM-DD` to change it).
@@ -44,29 +48,39 @@ would fire after the close.
 
 ## Scheduling (cron-job.org)
 
-Create three jobs, timezone **America/Los_Angeles** (so daylight saving is handled), Mon-Fri:
+Create four jobs (the easiest way is to duplicate an existing job and change the title, time and body).
+All use timezone **America/Los_Angeles** (so daylight saving is handled), Monday to Friday:
 
-| Job             | Time (PT) | `slot` input |
-|-----------------|-----------|--------------|
-| GEX open90      | 08:00     | `open90`     |
-| GEX midday      | 10:30     | `midday`     |
-| GEX close       | 13:30     | `close`      |
+| Job             | Time (PT) | `slot` in the body |
+|-----------------|-----------|--------------------|
+| GEX open90      | 08:00     | `open90`           |
+| GEX midday      | 10:30     | `midday`           |
+| GEX spx late    | 12:30     | `spx_late`         |
+| GEX close       | 13:30     | `close`            |
 
-Each job: `POST https://api.github.com/repos/Focuschallenged/discord-0dte-channel-info/actions/workflows/gex-post.yml/dispatches`
+Per job, in cron-job.org (Create cronjob):
+1. **Title:** as in the table. **URL:**
+   `https://api.github.com/repos/Focuschallenged/discord-0dte-channel-info/actions/workflows/gex-post.yml/dispatches`
+2. **Execution schedule:** User-defined. Timezone `America/Los_Angeles`; Days of week Mon-Fri; Hours and Minutes
+   from the table (e.g. hour 8, minute 0). Leave days of month and months on "every".
+3. **Advanced:** Request method **POST**. Headers (the token needs Actions: write on this repo):
+   ```
+   Accept: application/vnd.github+json
+   Authorization: Bearer <GitHub token>
+   X-GitHub-Api-Version: 2022-11-28
+   Content-Type: application/json
+   ```
+   Request body (change `slot` per job):
+   ```json
+   {"ref": "main", "inputs": {"slot": "open90"}}
+   ```
+4. Save. GitHub answers a successful dispatch with an empty 204; cron-job.org counts any 2xx as success.
+5. Use "Test run" once per job; to avoid posting during the test add `"dry_run": "true"` inside `inputs`
+   (then remove it and save). Check the Actions tab: each slot takes 2-3 minutes.
 
-Headers:
-```
-Accept: application/vnd.github+json
-Authorization: Bearer <GitHub token with Actions: write on this repo>
-X-GitHub-Api-Version: 2022-11-28
-Content-Type: application/json
-```
-Body (change `slot` per job):
-```json
-{"ref": "main", "inputs": {"slot": "open90"}}
-```
-Use `"dry_run": "true"` in `inputs` to test without posting. The workflow file must be on `main`
-(or dispatch with `ref` set to the branch that has it).
+The workflow file must be on `main` (or dispatch with `ref` set to the branch that has it).
+Early-close days (e.g. 12/24): `midday` and `spx_late` skip themselves if they would fire after the close;
+`close` still posts.
 
 ## Local test (no network)
 
