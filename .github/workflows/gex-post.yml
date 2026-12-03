@@ -1,0 +1,54 @@
+name: GEX Discord Post
+
+# Triggered by cron-job.org (workflow_dispatch API), same as daily-channel-info.yml.
+# Slots: open90 = 8:00 PT / 11:00 ET, midday = 10:30 PT / 1:30 ET, close = 1:30 PT / 4:30 ET.
+on:
+  workflow_dispatch:
+    inputs:
+      slot:
+        description: "Post slot"
+        required: true
+        default: open90
+        type: choice
+        options:
+          - open90
+          - midday
+          - close
+      dry_run:
+        description: "Print only, do not post to Discord"
+        required: false
+        default: false
+        type: boolean
+
+concurrency:
+  group: gex-post-${{ inputs.slot }}
+  cancel-in-progress: false
+
+jobs:
+  post-gex:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+
+      - name: Install dependencies
+        run: pip install -r requirements.txt
+
+      - name: Post GEX levels
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          SLOT: ${{ inputs.slot }}
+          DRY_RUN: ${{ inputs.dry_run }}
+        run: |
+          if [ "$DRY_RUN" = "true" ]; then
+            python gex_post.py --slot "$SLOT" --dry-run
+          else
+            python gex_post.py --slot "$SLOT"
+          fi
