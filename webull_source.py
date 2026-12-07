@@ -26,7 +26,7 @@ NEAR_BAND = 0.035   # full strike resolution for the nearest expiry
 FAR_BAND = 0.055    # coarse strikes for later expiries
 ZDTE_BAND = 0.03    # same-day (0DTE) chain: every strike within +/-3% of spot
 YE_BAND = 0.08      # the last (year-end) expiry: full strikes out to +/-8% (e.g. the 715 QQQ / 775 SPY call nodes)
-PAUSE = 0.15        # seconds between API calls
+PAUSE = 0.5        # seconds between API calls
 
 
 class WebullError(RuntimeError):
@@ -84,7 +84,7 @@ def _call(fn, *args, **kwargs):
             if code == "MARKET_DATA_NOT_SUBSCRIBED":   # retrying cannot help
                 raise WebullPermissionError(f"{code}: {msg}") from exc
             last = f"{code}: {msg}" if code else repr(exc)
-        time.sleep(1.5 * (attempt + 1))
+        time.sleep(1.5 * (attempt + 1) if '429' not in str(last) and 'TOO_MANY' not in str(last) else 6 * (attempt + 1))
     raise WebullError(f"Webull call failed: {last}")
 
 
@@ -128,10 +128,16 @@ def _list_contracts(dc, cfg, exp, lo, hi):
     for root in cfg["roots"]:
         key = None
         for _ in range(30):
-            body = _call(dc.instrument.list_option_contracts, category=CATEGORY_OPTION,
-                         underlying_symbols=cfg["underlying"], root_symbol=root, start_date=exp.isoformat(),
-                         strike_price_gte=lo, strike_price_lte=hi, pagination_key=key)
-            items, key = _items(body)
+            for retry in range(3):   # an empty first page is often a throttled/blank reply, not a real empty chain
+                body = _call(dc.instrument.list_option_contracts, category=CATEGORY_OPTION,
+                             underlying_symbols=cfg["underlying"], root_symbol=root, start_date=exp.isoformat(),
+                             strike_price_gte=lo, strike_price_lte=hi, pagination_key=key)
+                items, nkey = _items(body)
+                if items or key or retry == 2:
+                    break
+                print(f"  {cfg['underlying']} {root} {exp}: empty listing, retrying")
+                time.sleep(8)
+            key = nkey
             for it in items:
                 sym = it.get("symbol", "")
                 m = OCC.match(sym)
