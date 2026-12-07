@@ -166,6 +166,16 @@ def _stock_price(dc, symbol, category):
     return _f(it.get("price")) or _f(it.get("close"))
 
 
+def _mid(sn):
+    """Mid of a snapshot's quote. A zero bid with a live ask (typical for far-OTM 0DTE options) still counts."""
+    if not sn:
+        return None
+    bid, ask = _f(sn.get("bid")), _f(sn.get("ask"))
+    if ask > 0 and bid >= 0 and ask >= bid:
+        return (bid + ask) / 2
+    return None
+
+
 def _parity_spot(dc, cfg, near_exp, guess):
     """Index spot from put-call parity at the nearest expiry: S ~= K + C_mid - P_mid."""
     contracts = _list_contracts(dc, cfg, near_exp, guess * 0.97, guess * 1.03)
@@ -174,12 +184,9 @@ def _parity_spot(dc, cfg, near_exp, guess):
     snaps = _snapshots(dc, wanted)
     by = {}
     for s, (k, cp) in contracts.items():
-        sn = snaps.get(s)
-        if not sn:
-            continue
-        bid, ask = _f(sn.get("bid")), _f(sn.get("ask"))
-        if bid > 0 and ask > 0:
-            by.setdefault(k, {})[cp] = (bid + ask) / 2
+        m = _mid(snaps.get(s))
+        if m is not None:
+            by.setdefault(k, {})[cp] = m
     est = [k + v["C"] - v["P"] for k, v in by.items() if "C" in v and "P" in v]
     if not est:
         raise WebullError("could not derive index spot from put-call parity")
@@ -194,16 +201,21 @@ def _chain_spot(dc, cfg, exps):
             contracts = _list_contracts(dc, cfg, e, None, None)
             strikes = sorted({k for k, _ in contracts.values()})
             if len(strikes) < 6:
+                last_err = WebullError(f"{e}: only {len(strikes)} strikes listed ({len(contracts)} contracts)")
+                print(f"  spot probe {e}: {last_err}")
                 continue
             pick = {strikes[int(i * (len(strikes) - 1) / 9)] for i in range(10)}
             snaps = _snapshots(dc, [s for s, (k, _) in contracts.items() if k in pick])
             mids = {}
             for sym, (k, cp) in contracts.items():
-                sn = snaps.get(sym)
-                if sn and _f(sn.get("bid")) > 0 and _f(sn.get("ask")) > 0:
-                    mids.setdefault(k, {})[cp] = (_f(sn["bid"]) + _f(sn["ask"])) / 2
+                m = _mid(snaps.get(sym))
+                if m is not None:
+                    mids.setdefault(k, {})[cp] = m
             pairs = [(abs(v["C"] - v["P"]), k + v["C"] - v["P"]) for k, v in mids.items() if "C" in v and "P" in v]
+            print(f"  spot probe {e}: {len(strikes)} strikes ({strikes[0]:g}-{strikes[-1]:g}), "
+                  f"{len(snaps)} snapshots, {len(pairs)} call/put pairs")
             if not pairs:
+                last_err = WebullError(f"{e}: no strike with two-sided quotes in the sample")
                 continue
             rough = statistics.median(est for _, est in sorted(pairs)[:3])
             return _parity_spot(dc, cfg, e, rough)
@@ -211,6 +223,7 @@ def _chain_spot(dc, cfg, exps):
             raise
         except WebullError as exc:
             last_err = exc
+            print(f"  spot probe {e}: {exc}")
     raise last_err or WebullError("could not derive spot from the option chain")
 
 
@@ -228,7 +241,9 @@ def get_chain(dc, symbol, today, horizon, exclude_today, sessions_fn, only_today
             guess = _stock_price(dc, cfg["guess_from"], "US_ETF") * cfg["guess_mult"]
     except WebullPermissionError as exc:
         print(f"{symbol}: no stock-quote permission ({exc}); deriving spot from the option chain")
-        spot = _chain_spot(dc, cfg, exps)
+        # a 0DTE chain has few two-sided quotes late in the day: also probe the next expiries
+        probe = list(exps) if not only_today else list(exps) + candidate_expiries(today, horizon, True, sessions_fn)[:3]
+        spot = _chain_spot(dc, cfg, probe)
     if spot is None:
         spot, last_err = None, None
         for e in exps[:4]:                       # first expiry with usable two-sided quotes
