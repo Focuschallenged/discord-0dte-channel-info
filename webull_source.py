@@ -129,9 +129,12 @@ def _list_contracts(dc, cfg, exp, lo, hi):
         key = None
         for _ in range(30):
             for retry in range(3):   # an empty first page is often a throttled/blank reply, not a real empty chain
-                body = _call(dc.instrument.list_option_contracts, category=CATEGORY_OPTION,
-                             underlying_symbols=cfg["underlying"], root_symbol=root, start_date=exp.isoformat(),
-                             strike_price_gte=lo, strike_price_lte=hi, pagination_key=key)
+                kw = dict(category=CATEGORY_OPTION, underlying_symbols=cfg["underlying"], root_symbol=root,
+                          start_date=exp.isoformat(), strike_price_gte=lo, strike_price_lte=hi, pagination_key=key)
+                try:   # Webull ignores start_date alone for SPX (returns other expiries): pin end_date too
+                    body = _call(dc.instrument.list_option_contracts, end_date=exp.isoformat(), **kw)
+                except TypeError:
+                    body = _call(dc.instrument.list_option_contracts, **kw)
                 items, nkey = _items(body)
                 if items or key or retry == 2:
                     break
