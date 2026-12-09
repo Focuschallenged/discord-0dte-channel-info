@@ -363,8 +363,12 @@ def main():
     for sym in SLOT_SYMBOLS.get(args.slot, SYMBOLS):
         try:
             if source == "webull":
+                try:
+                    hint = fetch_cboe(sym)[0]    # rough spot only, to bound Webull strike queries
+                except Exception:  # noqa: BLE001
+                    hint = None
                 spot, contracts = wb.get_chain(dc, sym, today, horizon_date(today), exclude_today, sessions_in_range,
-                                               only_today=zero_dte)
+                                               only_today=zero_dte, spot_hint=hint)
             else:
                 spot, contracts = fetch_cboe(sym, args.fixture)
             lv = compute(spot, contracts, today, exclude_today=exclude_today, only_expiry=today if zero_dte else None)

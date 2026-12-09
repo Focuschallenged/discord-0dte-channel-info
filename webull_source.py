@@ -26,7 +26,7 @@ NEAR_BAND = 0.035   # full strike resolution for the nearest expiry
 FAR_BAND = 0.055    # coarse strikes for later expiries
 ZDTE_BAND = 0.03    # same-day (0DTE) chain: every strike within +/-3% of spot
 YE_BAND = 0.08      # the last (year-end) expiry: full strikes out to +/-8% (e.g. the 715 QQQ / 775 SPY call nodes)
-PAUSE = 0.15        # seconds between API calls
+PAUSE = 0.4         # seconds between API calls
 
 
 class WebullError(RuntimeError):
@@ -71,7 +71,7 @@ def _items(payload):
 
 def _call(fn, *args, **kwargs):
     last = None
-    for attempt in range(4):
+    for attempt in range(5):
         try:
             res = fn(*args, **kwargs)
             if res.status_code == 200:
@@ -84,6 +84,9 @@ def _call(fn, *args, **kwargs):
             if code == "MARKET_DATA_NOT_SUBSCRIBED":   # retrying cannot help
                 raise WebullPermissionError(f"{code}: {msg}") from exc
             last = f"{code}: {msg}" if code else repr(exc)
+            if code == "TOO_MANY_REQUESTS" or "429" in str(exc):   # rate limited: back off much longer
+                time.sleep(10 * (attempt + 1))
+                continue
         time.sleep(1.5 * (attempt + 1))
     raise WebullError(f"Webull call failed: {last}")
 
@@ -214,7 +217,7 @@ def _chain_spot(dc, cfg, exps):
     raise last_err or WebullError("could not derive spot from the option chain")
 
 
-def get_chain(dc, symbol, today, horizon, exclude_today, sessions_fn, only_today=False):
+def get_chain(dc, symbol, today, horizon, exclude_today, sessions_fn, only_today=False, spot_hint=None):
     cfg = SOURCE_CFG[symbol]
     exps = [today] if only_today else candidate_expiries(today, horizon, exclude_today, sessions_fn)
     if not exps:
@@ -228,7 +231,10 @@ def get_chain(dc, symbol, today, horizon, exclude_today, sessions_fn, only_today
             guess = _stock_price(dc, cfg["guess_from"], "US_ETF") * cfg["guess_mult"]
     except WebullPermissionError as exc:
         print(f"{symbol}: no stock-quote permission ({exc}); deriving spot from the option chain")
-        spot = _chain_spot(dc, cfg, exps)
+        if spot_hint:
+            guess = spot_hint            # bounded strike query instead of listing the whole chain
+        else:
+            spot = _chain_spot(dc, cfg, exps)
     if spot is None:
         spot, last_err = None, None
         for e in exps[:4]:                       # first expiry with usable two-sided quotes
